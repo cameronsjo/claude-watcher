@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import openai
 import pytest
+import yaml
 from pydantic import SecretStr, ValidationError
 from structlog.testing import capture_logs
 
@@ -958,8 +959,12 @@ def test_shipped_mappings_load_and_target_cadence_contents_api() -> None:
     The token is only sent to GitHub hosts over https, and cadence is private,
     so any other URL shape would read as a 404 at runtime.
     """
+    raw = yaml.safe_load(_SHIPPED_MAPPINGS.read_text())
     mappings = _load_mappings(_SHIPPED_MAPPINGS)
     assert mappings, "drift-mappings.yaml loaded empty"
+    # The loader silently drops a malformed entry, so compare against the raw
+    # YAML: every page must survive loading.
+    assert mappings == raw
     for page, urls in mappings.items():
         assert page.startswith("docs__en__") and page.endswith(".md"), page
         assert urls, page

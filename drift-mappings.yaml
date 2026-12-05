@@ -10,16 +10,15 @@
 # (fine-grained, contents:read on cadence). At scheduler startup every URL here
 # is probed and any unreachable one is logged, so a stale entry is loud.
 #
-# Verified 2026-10-23 against cadence main. Dropped with no counterpart in the
-# monorepo: docs/hooks-reference.md, docs/tools-reference.md, and
-# cadence-forge docs/tool-usage-patterns.md (so docs__en__tools-reference.md has
-# no mapping).
+# Verified 2026-12-05 against cadence main (every target answered the contents
+# API). Dropped with no counterpart in the monorepo: docs/hooks-reference.md,
+# docs/tools-reference.md, cadence-forge docs/tool-usage-patterns.md (so
+# docs__en__tools-reference.md has no mapping), and the retired
+# using-agent-teams skill (so docs__en__agent-teams.md has no mapping).
+# The subagent and plugin guides now live under writing-skills/references/.
 
 docs__en__sub-agents.md:
-  - https://api.github.com/repos/cameronsjo/cadence/contents/plugins/cadence/skills/writing-subagents/SKILL.md?ref=main
-
-docs__en__agent-teams.md:
-  - https://api.github.com/repos/cameronsjo/cadence/contents/plugins/cadence/skills/using-agent-teams/SKILL.md?ref=main
+  - https://api.github.com/repos/cameronsjo/cadence/contents/plugins/cadence/skills/writing-skills/references/subagents/writing-subagents.md?ref=main
 
 docs__en__skills.md:
   - https://api.github.com/repos/cameronsjo/cadence/contents/plugins/cadence/skills/writing-skills/SKILL.md?ref=main
@@ -34,10 +33,10 @@ docs__en__hooks-guide.md:
   - https://api.github.com/repos/cameronsjo/cadence/contents/plugins/cadence/skills/writing-hooks/references/hook-mechanics.md?ref=main
 
 docs__en__plugins-reference.md:
-  - https://api.github.com/repos/cameronsjo/cadence/contents/plugins/cadence-groundwork/skills/writing-plugins/SKILL.md?ref=main
-  - https://api.github.com/repos/cameronsjo/cadence/contents/plugins/cadence-groundwork/skills/writing-plugins/references/plugin-mechanics.md?ref=main
-  - https://api.github.com/repos/cameronsjo/cadence/contents/plugins/cadence-groundwork/references/marketplace-setup.md?ref=main
+  - https://api.github.com/repos/cameronsjo/cadence/contents/plugins/cadence/skills/writing-skills/references/plugins/writing-plugins.md?ref=main
+  - https://api.github.com/repos/cameronsjo/cadence/contents/plugins/cadence/skills/writing-skills/references/plugins/plugin-mechanics.md?ref=main
+  - https://api.github.com/repos/cameronsjo/cadence/contents/plugins/cadence/skills/writing-skills/references/plugins/marketplace-setup.md?ref=main
 
 docs__en__plugin-marketplaces.md:
-  - https://api.github.com/repos/cameronsjo/cadence/contents/plugins/cadence-groundwork/references/marketplace-setup.md?ref=main
-  - https://api.github.com/repos/cameronsjo/cadence/contents/plugins/cadence-groundwork/skills/writing-plugins/SKILL.md?ref=main
+  - https://api.github.com/repos/cameronsjo/cadence/contents/plugins/cadence/skills/writing-skills/references/plugins/marketplace-setup.md?ref=main
+  - https://api.github.com/repos/cameronsjo/cadence/contents/plugins/cadence/skills/writing-skills/references/plugins/writing-plugins.md?ref=main

@@ -1,11 +1,13 @@
 """Tests for drift_checker module."""
 
+import os
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import openai
 import pytest
+import yaml
 from pydantic import SecretStr, ValidationError
 from structlog.testing import capture_logs
 
@@ -935,3 +937,57 @@ async def test_unparseable_verdict_surfaces_as_drift(
     assert warnings[0]["upstream_page"] == "docs__en__hooks.md"
     assert warnings[0]["ecosystem_url"] == "https://raw.example.com/hooks-skill.md"
     assert warnings[0]["reply_head"] == reply[:200]
+
+
+# ---------------------------------------------------------------------------
+# The shipped drift-mappings.yaml
+# ---------------------------------------------------------------------------
+
+_SHIPPED_MAPPINGS = Path(__file__).resolve().parent.parent / "drift-mappings.yaml"
+_CADENCE_CONTENTS = "https://api.github.com/repos/cameronsjo/cadence/contents/"
+# Homes that cadence has retired. A target here 404s even with a token.
+_RETIRED_TARGETS = (
+    "plugins/cadence-groundwork/",
+    "plugins/cadence/skills/writing-subagents/",
+    "plugins/cadence/skills/using-agent-teams/",
+)
+
+
+def test_shipped_mappings_load_and_target_cadence_contents_api() -> None:
+    """Every shipped target is a cadence contents-API URL on main.
+
+    The token is only sent to GitHub hosts over https, and cadence is private,
+    so any other URL shape would read as a 404 at runtime.
+    """
+    raw = yaml.safe_load(_SHIPPED_MAPPINGS.read_text())
+    mappings = _load_mappings(_SHIPPED_MAPPINGS)
+    assert mappings, "drift-mappings.yaml loaded empty"
+    # The loader silently drops a malformed entry, so compare against the raw
+    # YAML: every page must survive loading.
+    assert mappings == raw
+    for page, urls in mappings.items():
+        assert page.startswith("docs__en__") and page.endswith(".md"), page
+        assert urls, page
+        for url in urls:
+            assert url.startswith(_CADENCE_CONTENTS), url
+            assert url.endswith("?ref=main"), url
+
+
+def test_shipped_mappings_skip_retired_cadence_paths() -> None:
+    """No target points at a skill or plugin cadence has merged or retired."""
+    urls = [
+        u for targets in _load_mappings(_SHIPPED_MAPPINGS).values() for u in targets
+    ]
+    stale = [u for u in urls if any(f"contents/{r}" in u for r in _RETIRED_TARGETS)]
+    assert stale == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(
+    not os.environ.get("WATCHER_LIVE_MAPPING_CHECK"),
+    reason="live check; set WATCHER_LIVE_MAPPING_CHECK=1 and WATCHER_GITHUB_TOKEN",
+)
+async def test_shipped_mappings_resolve_live(tmp_path: Path) -> None:
+    """Opt-in: every shipped target answers 2xx against the real cadence repo."""
+    settings = _settings(tmp_path, drift_mappings_file=_SHIPPED_MAPPINGS)
+    assert await check_mapping_reachability(settings) == []

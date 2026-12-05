@@ -179,7 +179,8 @@ Without it a private repo answers 404.
 The mapping file is itself drift-prone — review entries whenever upstream docs are
 restructured or ecosystem files move. At scheduler startup (when the drift check
 is active) every mapped URL is probed with a `HEAD` request and each unreachable
-one is logged as a warning.
+one is logged as a warning. To check the shipped mapping on demand, run
+`WATCHER_LIVE_MAPPING_CHECK=1 WATCHER_GITHUB_TOKEN=<token> uv run pytest -k resolve_live`.
 
 ### Configuration
 

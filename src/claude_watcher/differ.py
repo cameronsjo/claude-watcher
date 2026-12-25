@@ -6,6 +6,8 @@ from pathlib import Path
 
 import structlog
 
+from claude_watcher.llm import redact_url
+
 logger = structlog.get_logger()
 
 
@@ -137,14 +139,31 @@ def compute_diff(snapshots_dir: Path) -> DiffResult | None:
 
 
 def _ensure_remote(snapshots_dir: Path, remote_url: str) -> None:
-    """Configure the git remote, updating the URL if it changed."""
+    """Configure the git remote, updating the URL if it changed.
+
+    `remote_url` may carry a token. Git needs it; the logs must never see it.
+    """
     result = _run_git(["remote", "get-url", "origin"], cwd=snapshots_dir, check=False)
     if result.returncode != 0:
-        _run_git(["remote", "add", "origin", remote_url], cwd=snapshots_dir)
-        logger.info("Added git remote.", url=remote_url)
+        _write_remote("add", snapshots_dir, remote_url)
+        logger.info("Added git remote.", url=redact_url(remote_url))
     elif result.stdout.strip() != remote_url:
-        _run_git(["remote", "set-url", "origin", remote_url], cwd=snapshots_dir)
-        logger.info("Updated git remote URL.", url=remote_url)
+        _write_remote("set-url", snapshots_dir, remote_url)
+        logger.info("Updated git remote URL.", url=redact_url(remote_url))
+
+
+def _write_remote(action: str, snapshots_dir: Path, remote_url: str) -> None:
+    """Run `git remote <action> origin <url>`, failing without echoing the URL.
+
+    `check=True` would raise CalledProcessError, whose message is the whole
+    command line, token included, and the scheduler logs that traceback.
+    """
+    result = _run_git(
+        ["remote", action, "origin", remote_url], cwd=snapshots_dir, check=False
+    )
+    if result.returncode != 0:
+        reason = result.stderr.strip().replace(remote_url, redact_url(remote_url))
+        raise RuntimeError(f"Could not set the git remote: {reason}")
 
 
 def _build_commit_message(

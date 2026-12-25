@@ -3,14 +3,17 @@
 import os
 import subprocess
 import sys
+import traceback
 from pathlib import Path
 
 import pytest
+from structlog.testing import capture_logs
 
 from claude_watcher import differ
 from claude_watcher.differ import (
     DiffResult,
     _build_commit_message,
+    _ensure_remote,
     commit_snapshot,
     compute_diff,
 )
@@ -219,3 +222,52 @@ def test_moved_page_reads_as_removed_plus_new(tmp_path: Path) -> None:
     assert result.removed_pages == ["docs__en__old.md"]
     assert result.new_pages == ["docs__en__new.md"]
     assert result.modified_pages == []
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=cwd, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def test_ensure_remote_keeps_credentials_out_of_logs(tmp_path: Path) -> None:
+    """The remote URL carries a token; git needs it, the log must not have it."""
+    _git(tmp_path, "init", "-b", "main")
+    first = "http://user:first-token@gitea.example:3000/me/snapshots.git"
+    second = "http://user:second-token@gitea.example:3000/me/snapshots.git"
+
+    with capture_logs() as logs:
+        _ensure_remote(tmp_path, first)
+        assert _git(tmp_path, "remote", "get-url", "origin") == first
+        _ensure_remote(tmp_path, second)
+        assert _git(tmp_path, "remote", "get-url", "origin") == second
+
+    assert [entry["event"] for entry in logs] == [
+        "Added git remote.",
+        "Updated git remote URL.",
+    ]
+    assert "first-token" not in str(logs)
+    assert "second-token" not in str(logs)
+    # Still says which remote it is.
+    assert all("gitea.example:3000/me/snapshots.git" in e["url"] for e in logs)
+
+
+@pytest.mark.parametrize("existing_remote", [False, True])
+def test_ensure_remote_failure_hides_credentials(
+    tmp_path: Path, existing_remote: bool
+) -> None:
+    """A CalledProcessError prints its argv, which here includes the token."""
+    _git(tmp_path, "init", "-b", "main")
+    if existing_remote:
+        _git(tmp_path, "remote", "add", "origin", "http://gitea.example/old.git")
+    # A held lock makes git refuse to write its config.
+    (tmp_path / ".git" / "config.lock").touch()
+    # Built here, because a traceback also quotes the source line of the call.
+    url = "http://user:s3cret-token@gitea.example/new.git"
+
+    with pytest.raises(RuntimeError, match="Could not set the git remote") as caught:
+        _ensure_remote(tmp_path, url)
+
+    rendered = "".join(traceback.format_exception(caught.value))
+    assert "s3cret-token" not in rendered
+    assert "config" in rendered  # git's own reason survives

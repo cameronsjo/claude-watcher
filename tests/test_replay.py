@@ -145,6 +145,8 @@ def _settings(tmp_path: Path, **overrides: object) -> Settings:
         "docs_base_url": DOCS,
         "api_docs_base_url": API_DOCS,
         "snapshots_dir": tmp_path / "snapshots",
+        # Explicit, so a real remote in the environment is never pushed to.
+        "git_remote_url": "",
         "drift_check_enabled": False,
         **overrides,
     }

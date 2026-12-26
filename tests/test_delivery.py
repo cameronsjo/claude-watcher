@@ -185,6 +185,12 @@ def test_code_block_ending_at_the_cut_is_not_reopened() -> None:
     assert "```" not in "".join(chunks[1:])
 
 
+def test_fence_with_a_language_inside_a_block_is_kept() -> None:
+    """Only a bare fence closes a block, so this line is content."""
+    digest = "```text\n" + "x" * 85 + "\n```python\n" + "y" * 40 + "\n```\n"
+    assert "```python" in "".join(_split_digest(digest, max_chars=100))
+
+
 def test_numbered_titles_and_last_chunk_footer() -> None:
     """Parts are numbered n/m; only the last carries the footer."""
     diff = DiffResult(modified_pages=["a.md"], raw_diff="d")

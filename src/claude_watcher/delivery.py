@@ -163,7 +163,8 @@ def _split_digest(
         if reopen is not None:
             part = part.removesuffix("\n") + _FENCE_CLOSE
             closing = _FENCE_LINE.match(rest)
-            if closing:  # The block ended right here; reopening it adds nothing.
+            # A bare fence ends the block right here, so reopening it adds nothing.
+            if closing and not closing[1]:
                 rest = rest[closing.end() :]
                 reopen = None
         if reopen is None:

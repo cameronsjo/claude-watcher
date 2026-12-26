@@ -35,22 +35,39 @@ DISCORD_MAX_TOTAL_RETRY_WAIT_S = 60.0
 # Used when a 429 carries no parseable wait at all.
 DISCORD_DEFAULT_RETRY_WAIT_S = 1.0
 
-# Hard cap on parts per digest. The worst realistic digest — the fallback page
-# list over the ~1,700-page API docs index — is about 17 parts, so this only
-# binds if an upstream bound (model max_tokens, index size) moves.
-DISCORD_MAX_PARTS = 20
+# Hard cap on parts per digest. The worst realistic digest is the fallback page
+# list with every tracked page changed: 1,602 pages, 24 parts, measured
+# 2026-12-26. So this only binds if an upstream bound (model max_tokens, index
+# size) moves.
+DISCORD_MAX_PARTS = 30
+# The email carries the raw diff under the digest, up to this many characters.
+EMAIL_MAX_DIFF_CHARS = 50_000
+
 _OMITTED_NOTICE = (
     "*{n} more part(s) omitted — this digest exceeded the {cap}-part Discord cap.*"
 )
 
-# Split points, both zero-width lookarounds so the pieces concatenate back to
-# the original digest byte-for-byte.
-_HEADING_BOUNDARY = re.compile(r"(?=^#{2,3} )", re.MULTILINE)
-_PARAGRAPH_BOUNDARY = re.compile(r"(?<=\n\n)(?=\S)")
+# A heading the model or this service writes: `## X`, or a line that is only
+# bold text, with an optional count or reason: `**New Pages** (12)`.
+_HEADER = r"(?:#{1,6} [^\n]*|\*\*[^*\n]+\*\*:?(?: \([^)\n]*\))?[ \t]*)$"
+_RULE = r"-{3,}[ \t]*$"
 
-_FENCE = "```"
+# Places a digest may be cut, best first. All zero-width, so a cut on its own
+# drops nothing.
+_SECTION_START = re.compile(rf"^(?={_HEADER}|{_RULE})", re.MULTILINE)
+_PARAGRAPH_START = re.compile(r"(?<=\n\n)(?=\S)")
+_LINE_START = re.compile(r"(?<=\n)(?=.)")
+_WORD_START = re.compile(r"(?<=\s)(?=\S)")
+
+# Header lines with nothing under them at the end of a part.
+_ORPHAN_HEADERS = re.compile(rf"(?:^{_HEADER}\s*)+\Z", re.MULTILINE)
+# `---` lines at either edge of a part, where they separate nothing.
+_LEADING_RULES = re.compile(rf"\A\s*(?:^{_RULE}\s*)+", re.MULTILINE)
+_TRAILING_RULES = re.compile(rf"\s*(?:^{_RULE}\s*)+\Z", re.MULTILINE)
+
+# A line that opens or closes a code block. A one-line "```x```" does neither.
+_FENCE_LINE = re.compile(r"^[ \t]*```([\w+-]{0,20})[^`\n]*$", re.MULTILINE)
 _FENCE_CLOSE = "\n```"
-_FENCE_OPEN = "```\n"
 
 
 def _pick_color(summary: str) -> int:
@@ -83,26 +100,34 @@ def _footer_text(diff: DiffResult) -> str:
     return " · ".join(parts)
 
 
-def _hard_split(text: str, max_chars: int) -> list[str]:
-    """Cut one oversized section at character boundaries, repairing fences.
+def _open_fence(text: str) -> str | None:
+    """The line that reopens the code block `text` ends inside, or None."""
+    fences = _FENCE_LINE.findall(text)
+    return f"```{fences[-1]}\n" if len(fences) % 2 else None
 
-    A cut landing inside a code fence would render the rest of the part as
-    prose and the next part as code. Close the fence at the cut and reopen it
-    at the top of the next piece.
+
+def _cut_point(text: str, limit: int) -> int:
+    """Where to end a part that may hold at most `limit` characters of `text`.
+
+    Takes the last section start that leaves the part at least half full, then
+    the last paragraph, line, or word that does. Only a single unbroken run of
+    text is cut mid-word. A header is never left as the last line of a part.
     """
-    pieces: list[str] = []
-    remaining = text
-    carry = ""
-    while remaining:
-        budget = max(1, max_chars - len(carry) - len(_FENCE_CLOSE))
-        piece = carry + remaining[:budget]
-        remaining = remaining[budget:]
-        carry = ""
-        if piece.count(_FENCE) % 2 == 1:
-            piece += _FENCE_CLOSE
-            carry = _FENCE_OPEN
-        pieces.append(piece)
-    return pieces
+    for boundary in (_SECTION_START, _PARAGRAPH_START, _LINE_START, _WORD_START):
+        cuts = [m.start() for m in boundary.finditer(text, 0, limit + 1)]
+        if boundary in (_SECTION_START, _PARAGRAPH_START):
+            # A `# comment` or a blank line inside a code block is not a break.
+            cuts = [c for c in cuts if _open_fence(text[:c]) is None]
+        if cuts and cuts[-1] >= limit // 2:
+            cut = cuts[-1]
+            break
+    else:
+        cut = limit
+
+    orphan = _ORPHAN_HEADERS.search(text[:cut])
+    if orphan and text[: orphan.start()].strip() and _open_fence(text[:cut]) is None:
+        return orphan.start()
+    return cut
 
 
 async def _sleep(seconds: float) -> None:
@@ -115,41 +140,40 @@ def _split_digest(
     max_chars: int = DISCORD_MAX_DESCRIPTION,
     max_parts: int = DISCORD_MAX_PARTS,
 ) -> list[str]:
-    """Split a digest into ordered parts, each under `max_chars`.
+    """Split a digest into ordered parts, each at most `max_chars`.
 
-    Prefers heading boundaries, falls back to paragraph breaks, and hard-splits
-    only a single section that is oversized on its own. Below `max_parts`
-    nothing is dropped — absent a hard split the parts concatenate back to the
-    input exactly. Above it, the tail is replaced by one part that says how
-    many parts were omitted, so a cut digest never reads as a complete one.
+    Below `max_parts` no content is dropped. Two things differ from the input:
+    a `---` left at the edge of a part is removed, and a code block that spans
+    parts is closed and reopened. Above `max_parts`, the tail is replaced by one
+    part that says how many parts were omitted, so a cut digest never reads as a
+    complete one.
     """
     if not summary.strip():
         return []
     if len(summary) <= max_chars:
         return [summary]
 
-    sections = [s for s in _HEADING_BOUNDARY.split(summary) if s]
-    if len(sections) == 1:
-        sections = [s for s in _PARAGRAPH_BOUNDARY.split(summary) if s]
-
-    chunks: list[str] = []
-    current = ""
-    for section in sections:
-        if len(section) > max_chars:
-            if current:
-                chunks.append(current)
-                current = ""
-            chunks.extend(_hard_split(section, max_chars))
-            continue
-        if len(current) + len(section) > max_chars:
-            if current:
-                chunks.append(current)
-            current = section
-        else:
-            current += section
-    if current:
-        chunks.append(current)
-    return _cap_parts(chunks, max_parts)
+    limit = max(1, max_chars - len(_FENCE_CLOSE))
+    parts: list[str] = []
+    rest = _LEADING_RULES.sub("", summary)
+    while rest.strip():
+        cut = len(rest) if len(rest) <= limit else _cut_point(rest, limit)
+        part, rest = rest[:cut], rest[cut:]
+        reopen = _open_fence(part)
+        if reopen is not None:
+            part = part.removesuffix("\n") + _FENCE_CLOSE
+            closing = _FENCE_LINE.match(rest)
+            if closing:  # The block ended right here; reopening it adds nothing.
+                rest = rest[closing.end() :]
+                reopen = None
+        if reopen is None:
+            part = _TRAILING_RULES.sub("", part)
+            rest = _LEADING_RULES.sub("", rest)
+        elif rest.strip():
+            rest = reopen + rest
+        if part.strip():
+            parts.append(part)
+    return _cap_parts(parts, max_parts)
 
 
 def _cap_parts(chunks: list[str], max_parts: int) -> list[str]:
@@ -328,7 +352,10 @@ async def deliver_email(
     # module and make `html.escape` inside this very f-string an
     # UnboundLocalError.
     safe_summary = html.escape(summary)
-    safe_diff = html.escape(diff.raw_diff[:50_000])
+    safe_diff = html.escape(diff.raw_diff[:EMAIL_MAX_DIFF_CHARS])
+    left_out = len(diff.raw_diff) - EMAIL_MAX_DIFF_CHARS
+    if left_out > 0:
+        safe_diff += f"\n\n[{left_out:,} more characters of diff not shown]"
     html_body = f"""\
 <html>
 <body>

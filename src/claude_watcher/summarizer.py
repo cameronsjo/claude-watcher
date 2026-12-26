@@ -321,6 +321,7 @@ async def summarize_diff(diff: DiffResult, settings: Settings) -> str:
     # shared try/except meant a failed doc synthesis also discarded a changelog
     # digest that had already been produced and paid for.
     synthesis_parts: list[str] = []
+    failed: list[str] = []
     attempted = 0
     succeeded = 0
 
@@ -376,6 +377,8 @@ async def summarize_diff(diff: DiffResult, settings: Settings) -> str:
         )
         if text:
             synthesis_parts.append(text)
+        else:
+            failed.extend(doc_summaries)
 
     if changelog_summaries:
         changelog_block = llm.fit_sections(
@@ -393,12 +396,23 @@ async def summarize_diff(diff: DiffResult, settings: Settings) -> str:
         )
         if text:
             synthesis_parts.append("**Changelog**\n" + text)
+        else:
+            failed.extend(changelog_summaries)
 
     # Everything we tried failed — there is no digest to send, so degrade to the
     # page list rather than delivering an empty message. A PARTIAL failure keeps
     # what worked; only a total one falls back.
     if attempted and not succeeded:
         return _fallback_summary(diff, reason="API error")
+
+    # The snapshot is committed once this digest is delivered, so a group whose
+    # synthesis failed must at least be named here. No later run reports it.
+    if failed:
+        failed_list = "\n".join(f"- `{f}`" for f in failed)
+        synthesis_parts.append(
+            f"**Changed but not summarized (API error): {len(failed)} file(s)**\n"
+            f"{failed_list}"
+        )
 
     if deferred:
         deferred_list = "\n".join(f"- `{f}`" for f in deferred)

@@ -148,6 +148,49 @@ def test_hard_split_repairs_code_fences() -> None:
         assert len(chunk) <= DISCORD_MAX_DESCRIPTION
 
 
+def test_header_moves_with_the_list_under_it() -> None:
+    """A part never ends on a header whose bullets went to the next one."""
+    digest = "word " * 11 + "\n\n**New Features**\n- " + "x" * 60 + "\n"
+    assert _split_digest(digest, max_chars=90) == [
+        "word " * 11 + "\n\n",
+        "**New Features**\n- " + "x" * 60 + "\n",
+    ]
+
+
+def test_rule_between_two_parts_is_dropped() -> None:
+    digest = "a" * 50 + "\n\n---\n\n**Changelog**\n" + "b" * 50
+    assert _split_digest(digest, max_chars=80) == [
+        "a" * 50,
+        "**Changelog**\n" + "b" * 50,
+    ]
+
+
+def test_long_line_is_cut_between_words() -> None:
+    chunks = _split_digest("alpha beta " * 50, max_chars=100)
+    assert "".join(chunks) == "alpha beta " * 50
+    assert all(c.split()[-1] in {"alpha", "beta"} for c in chunks)
+
+
+def test_comment_in_a_code_block_is_not_a_heading() -> None:
+    """The block fits in one part, so it must not be cut at its `# comment`."""
+    block = "```bash\n" + "x" * 30 + "\n\n# step two\n" + "y" * 20 + "\n```\n"
+    digest = "intro " * 9 + "\n\n" + block
+    assert _split_digest(digest, max_chars=100) == ["intro " * 9 + "\n\n", block]
+
+
+def test_code_block_ending_at_the_cut_is_not_reopened() -> None:
+    digest = "```json\n" + "x" * 85 + "\n```\nafter the block\n"
+    chunks = _split_digest(digest, max_chars=100)
+    assert chunks[0] == "```json\n" + "x" * 85 + "\n```"
+    assert "```" not in "".join(chunks[1:])
+
+
+def test_fence_with_a_language_inside_a_block_is_kept() -> None:
+    """Only a bare fence closes a block, so this line is content."""
+    digest = "```text\n" + "x" * 85 + "\n```python\n" + "y" * 40 + "\n```\n"
+    assert "```python" in "".join(_split_digest(digest, max_chars=100))
+
+
 def test_numbered_titles_and_last_chunk_footer() -> None:
     """Parts are numbered n/m; only the last carries the footer."""
     diff = DiffResult(modified_pages=["a.md"], raw_diff="d")
@@ -410,8 +453,8 @@ def test_split_digest_at_the_cap_is_untouched() -> None:
 
 
 def test_default_cap_clears_the_realistic_worst_case() -> None:
-    """~17 parts is the known worst case; the default cap must not bind there."""
-    assert DISCORD_MAX_PARTS > 17
+    """24 parts is the known worst case; the default cap must not bind there."""
+    assert DISCORD_MAX_PARTS > 24
 
 
 def test_build_embeds_numbers_against_the_capped_total() -> None:
